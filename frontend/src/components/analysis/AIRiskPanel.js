@@ -5,6 +5,7 @@ function AIRiskPanel({
   selectedClauseData,
   selectedClauseAnalysis,
   selectedClauseSummary,
+  overallSummary,
 }) {
   return (
     <section
@@ -65,6 +66,17 @@ function AIRiskPanel({
 
       {/* Analysis */}
       <div className="flex-1 overflow-y-auto p-lg space-y-lg">
+
+        {overallSummary && (
+          <section className="rounded-xl border border-outline-variant bg-white p-lg">
+            <h3 className="mb-2 font-semibold text-primary">
+              Overall Summary
+            </h3>
+            <p className="text-sm leading-relaxed text-on-surface-variant">
+              {overallSummary}
+            </p>
+          </section>
+        )}
 
         {!selectedClauseData ? (
 

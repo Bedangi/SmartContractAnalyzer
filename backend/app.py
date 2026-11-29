@@ -8,7 +8,11 @@ from routes.risk import router as risk_router
 from routes.classification import router as classification_router
 from routes.segmentation import router as segmentation_router
 
-from database import get_saved_analysis_for_site, save_analysis_document
+from database import (
+    get_domain_recommendations_for_site,
+    get_saved_analysis_for_site,
+    save_analysis_document,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +88,25 @@ def get_site_analysis(source_url: str):
         raise HTTPException(
             status_code=500,
             detail="Failed to look up saved analysis."
+        ) from None
+
+
+@app.get("/api/analysis/recommendations")
+def get_site_recommendations(source_url: str):
+    try:
+        return get_domain_recommendations_for_site(source_url)
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=str(e)
+        ) from e
+
+    except Exception:
+        logger.exception("Failed to load same-domain recommendations")
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to load recommendations."
         ) from None
 
 

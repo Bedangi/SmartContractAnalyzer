@@ -1,5 +1,7 @@
 
+import math
 import os
+import re
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 from pathlib import Path
@@ -58,18 +60,7 @@ database = client[DATABASE_NAME]
 collection = database[COLLECTION_NAME]
 
 
-def test_connection():
-    try:
-        client.admin.command("ping")
-        print("MongoDB Atlas connected successfully!")
-        return True
-
-    except Exception as e:
-        print("MongoDB connection failed:", repr(e))
-        raise
-
-
-def get_saved_analysis_for_site(source_url: str):
+def _site_hostname_aliases(source_url: str):
     parsed_url = urlparse(source_url)
     hostname = (parsed_url.hostname or "").lower().rstrip(".")
 
@@ -82,12 +73,153 @@ def get_saved_analysis_for_site(source_url: str):
     else:
         hostnames.add(f"www.{hostname}")
 
+    return hostname, hostnames
+
+
+def _site_display_name(source_url, fallback):
+    hostname = None
+    if source_url:
+        hostname = urlparse(source_url).hostname
+    elif isinstance(fallback, str) and "." in fallback and " " not in fallback:
+        hostname = urlparse(f"//{fallback}").hostname
+
+    if hostname:
+        hostname = hostname.lower().rstrip(".")
+        if hostname.startswith("www."):
+            hostname = hostname[4:]
+        labels = hostname.split(".")
+        if len(labels) == 1:
+            name = labels[0]
+        else:
+            public_suffix = ".".join(labels[-2:])
+            compound_suffixes = {
+                "co.uk", "org.uk", "ac.uk", "com.au", "net.au",
+                "org.au", "co.in", "firm.in", "net.in", "org.in",
+                "com.br", "com.mx", "co.jp", "co.nz",
+            }
+            name = (
+                labels[-3]
+                if public_suffix in compound_suffixes and len(labels) >= 3
+                else labels[-2]
+            )
+        known_names = {
+            "crunchyroll": "Crunchyroll",
+            "disneyplus": "Disney+",
+            "netflix": "Netflix",
+            "primevideo": "Amazon Prime Video",
+            "spotify": "Spotify",
+        }
+        return known_names.get(name, re.sub(r"[-_]+", " ", name).title())
+
+    if isinstance(fallback, str):
+        return re.sub(
+            r"\s*\(pasted(?:\s+terms?)?\)\s*$",
+            "",
+            fallback,
+            flags=re.IGNORECASE,
+        ).strip()
+    return fallback
+
+
+def _clean_document_title(title):
+    if not isinstance(title, str):
+        return title
+    return re.sub(
+        r"\s*\(pasted(?:\s+terms?)?\)\s*$",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    ).strip()
+
+
+def _classify_domain(source_url, title, website_name):
+    source_host = urlparse(source_url).hostname if source_url else ""
+    searchable = " ".join(
+        str(value or "")
+        for value in (source_host, website_name, title)
+    ).lower()
+    compact = re.sub(r"[^a-z0-9]+", "", searchable)
+
+    anime_terms = (
+        "anime", "crunchyroll", "funimation", "hidive", "aniplex",
+    )
+    music_terms = (
+        "music", "spotify", "soundcloud", "deezer", "tidal",
+        "bandcamp", "pandora", "audiomack", "gaana", "jiosaavn",
+    )
+    if any(term in compact for term in anime_terms):
+        return "anime"
+    if any(term in compact for term in music_terms):
+        return "music"
+    return "shows"
+
+
+def _saved_or_classified_domain(document):
+    domain = document.get("domain")
+    if isinstance(domain, str) and domain.strip():
+        return domain.strip()
+
+    return _classify_domain(
+        document.get("source_url"),
+        document.get("title"),
+        document.get("website_name"),
+    )
+
+
+def _saved_site_query(hostnames):
+    return {
+        "website_name": {"$in": list(hostnames)},
+        "overall_summary": {"$exists": True, "$ne": ""},
+        "segmented_clauses": {"$exists": True, "$ne": []},
+    }
+
+
+def _recommendation_score(document):
+    score = (document.get("overall_risk") or {}).get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return None
+
+    score = float(score)
+    return score if math.isfinite(score) else None
+
+
+def _recommendation_row(document):
+    return {
+        "document_id": document.get("document_id"),
+        "title": _site_display_name(
+            document.get("source_url"),
+            document.get("website_name") or document.get("title"),
+        ),
+        "website_name": document.get("website_name"),
+        "source_url": document.get("source_url"),
+        "score": _recommendation_score(document),
+        "level": (document.get("overall_risk") or {}).get(
+            "level", "Unknown Risk"
+        ),
+    }
+
+
+def _website_key(website_name):
+    hostname = (website_name or "").lower().rstrip(".")
+    return hostname[4:] if hostname.startswith("www.") else hostname
+
+
+def test_connection():
+    try:
+        client.admin.command("ping")
+        print("MongoDB Atlas connected successfully!")
+        return True
+
+    except Exception as e:
+        print("MongoDB connection failed:", repr(e))
+        raise
+
+
+def get_saved_analysis_for_site(source_url: str):
+    _, hostnames = _site_hostname_aliases(source_url)
+
     saved = collection.find_one(
-        {
-            "website_name": {"$in": list(hostnames)},
-            "overall_summary": {"$exists": True, "$ne": ""},
-            "segmented_clauses": {"$exists": True, "$ne": []},
-        },
+        _saved_site_query(hostnames),
         sort=[("created_at", -1)]
     )
 
@@ -147,7 +279,9 @@ def get_saved_analysis_for_site(source_url: str):
         ranked_clauses[group_name].append(risk_result)
 
     overall_risk = saved.get("overall_risk") or {}
-    title = saved.get("title") or saved.get("website_name")
+    title = _clean_document_title(
+        saved.get("title") or saved.get("website_name")
+    )
     document_id = saved.get("document_id")
     document_risk = {
         "score": overall_risk.get("score", 0),
@@ -178,6 +312,84 @@ def get_saved_analysis_for_site(source_url: str):
             "title": title,
             "clauses": classification_clauses,
         },
+    }
+
+
+def get_domain_recommendations_for_site(source_url: str):
+    hostname, hostnames = _site_hostname_aliases(source_url)
+    current_document = collection.find_one(
+        _saved_site_query(hostnames),
+        sort=[("created_at", -1)]
+    )
+    if current_document is None:
+        return {
+            "found": False,
+            "domain": None,
+            "current": None,
+            "comparisons": [],
+            "recommendation": None,
+        }
+
+    domain = _saved_or_classified_domain(current_document)
+    current = _recommendation_row(current_document)
+    current["website_name"] = current_document.get("website_name") or hostname
+
+    comparisons = []
+    seen_websites = {
+        hostname,
+        _website_key(current_document.get("website_name")),
+    }
+    matching_documents = collection.find(
+        {
+            "overall_risk.score": {"$exists": True},
+            "overall_summary": {"$exists": True, "$ne": ""},
+            "segmented_clauses": {"$exists": True, "$ne": []},
+            "website_name": {"$exists": True, "$ne": ""},
+        },
+        {
+            "document_id": 1,
+            "title": 1,
+            "website_name": 1,
+            "source_url": 1,
+            "overall_risk": 1,
+            "created_at": 1,
+        }
+    ).sort("created_at", -1)
+
+    for document in matching_documents:
+        website_key = _website_key(document.get("website_name"))
+        if not website_key or website_key in seen_websites:
+            continue
+
+        score = _recommendation_score(document)
+        if score is None:
+            continue
+
+        seen_websites.add(website_key)
+        document_domain = _saved_or_classified_domain(document)
+        if document_domain != domain:
+            continue
+
+        comparisons.append(_recommendation_row(document))
+
+    comparisons.sort(key=lambda result: result["score"])
+    scored_documents = [
+        result
+        for result in [current, *comparisons]
+        if result["score"] is not None
+    ]
+    recommendation = (
+        min(scored_documents, key=lambda result: result["score"])
+        if scored_documents
+        else None
+    )
+
+    return {
+        "found": True,
+        "domain": domain or None,
+        "current": current,
+        "comparisons": comparisons,
+        "recommendation": recommendation,
     }
 
 
@@ -276,15 +488,16 @@ def save_analysis_document(
         or source_document.get("url")
     )
 
-    title = (
+    fallback_title = (
         source_document.get("title")
         or summary_data.get("title")
     )
+    title = _clean_document_title(fallback_title)
 
     if source_url:
         website_name = urlparse(source_url).hostname or title
     else:
-        website_name = title
+        website_name = fallback_title
 
     if not website_name:
         raise ValueError("Website name could not be determined.")
@@ -304,6 +517,8 @@ def save_analysis_document(
             "score": risk_overall["score"],
             "level": risk_overall["level"]
         },
+
+        "domain": _classify_domain(source_url, title, website_name),
 
         "created_at": datetime.now(timezone.utc)
     }

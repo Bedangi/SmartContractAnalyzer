@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 
 function LegalDocument({
+  title = "Legal Document",
   clauses = [],
   riskAnalysisResult,
   classificationResult,
@@ -90,7 +91,7 @@ function LegalDocument({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="font-bold text-title-md text-primary">
-              Legal Document
+              {title}
             </h2>
 
             <p className="text-sm text-on-surface-variant">

@@ -19,14 +19,22 @@ const highRiskCountElement = document.getElementById("high-risk-count");
 const serviceCountElement = document.getElementById("service-count");
 const analyzeButton = document.getElementById("analyze-button");
 const documentRiskElement = document.getElementById("document-risk");
+const projectAnalysisLinkElement = document.getElementById(
+  "project-analysis-link"
+);
 const manualPastePanel = document.getElementById("manual-paste-panel");
 const manualPasteNotice = document.getElementById("manual-paste-notice");
 const manualTermsInput = document.getElementById("manual-terms-input");
 const analyzePastedButton = document.getElementById("analyze-pasted-button");
+const recommendationsContent = document.getElementById(
+  "recommendations-content"
+);
 let clauseSummaries = [];
+let currentSourceUrl = null;
 
 // Backend API
 const API_BASE = "http://127.0.0.1:8000";
+const PROJECT_APP_URL = "http://localhost:3000";
 
 let isAnalyzing = false;
 
@@ -65,6 +73,22 @@ async function getSavedAnalysis(sourceUrl) {
   return response.json();
 }
 
+async function getDomainRecommendations(sourceUrl) {
+  const query = new URLSearchParams({ source_url: sourceUrl });
+  const response = await fetch(
+    `${API_BASE}/api/analysis/recommendations?${query.toString()}`
+  );
+
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error(
+      `/api/analysis/recommendations failed (${response.status}): ${details}`
+    );
+  }
+
+  return response.json();
+}
+
 // --------------------------------------------------
 // 2. DOM HELPERS
 // --------------------------------------------------
@@ -80,6 +104,26 @@ function setError(container, message) {
   container.replaceChildren(
     el("p", "empty-state", `Could not complete: ${message}`)
   );
+}
+
+function cleanDocumentTitle(title) {
+  return String(title || "Legal Document")
+    .replace(/\s*\(pasted(?:\s+terms?)?\)\s*$/i, "")
+    .trim();
+}
+
+function setProjectAnalysisLink(sourceUrl) {
+  if (!projectAnalysisLinkElement) return;
+  if (!sourceUrl) {
+    projectAnalysisLinkElement.removeAttribute("href");
+    projectAnalysisLinkElement.hidden = true;
+    return;
+  }
+
+  const projectUrl = new URL("/analysis/site", PROJECT_APP_URL);
+  projectUrl.searchParams.set("source_url", sourceUrl);
+  projectAnalysisLinkElement.href = projectUrl.toString();
+  projectAnalysisLinkElement.hidden = false;
 }
 
 function showManualPaste({ message, sourceUrl, title, termsUrl } = {}) {
@@ -107,10 +151,11 @@ function showManualPaste({ message, sourceUrl, title, termsUrl } = {}) {
 async function segmentAndAnalyzeText({ title, sourceUrl, text }) {
   const documentData = {
     document_id: `EXT_${Date.now()}`,
-    title: title || "Legal Document",
+    title: cleanDocumentTitle(title),
     source_url: sourceUrl,
     text,
   };
+  if (titleElement) titleElement.textContent = documentData.title;
   const segmentationRequest = {
     document_id: documentData.document_id,
     title: documentData.title,
@@ -139,6 +184,7 @@ async function segmentAndAnalyzeText({ title, sourceUrl, text }) {
 }
 
 function resetResults() {
+  currentSourceUrl = null;
   summaryContent.className = "empty-state";
   summaryContent.replaceChildren(
     document.createTextNode("Your contract summary will appear here.")
@@ -158,6 +204,9 @@ function resetResults() {
     documentRiskElement.replaceChildren();
     documentRiskElement.hidden = true;
   }
+  recommendationsContent?.replaceChildren(
+    el("p", "empty-state", "Analyze a website to see domain recommendations.")
+  );
 }
 
 // --------------------------------------------------
@@ -432,31 +481,23 @@ function renderRisk(data) {
 
   highRiskCountElement.textContent = lists[0].length;
 
-  
-  riskCounts.replaceChildren(
-    ...groups.map((g, i) => {
-      const pill = el("span", `risk-pill ${g.cls}`);
-      pill.appendChild(document.createTextNode(`${g.label}: `));
-      pill.appendChild(el("strong", null, String(lists[i].length)));
-      return pill;
-    })
-  );
+  function renderRiskGroup(index) {
+    const group = groups[index];
+    const clauses = lists[index];
+    riskContent.replaceChildren();
+    riskContent.appendChild(
+      el("h4", `risk-heading ${group.cls}`, group.label)
+    );
 
-
-  riskContent.replaceChildren();
-
-  groups.forEach((g, i) => {
-    riskContent.appendChild(el("h4", `risk-heading ${g.cls}`, g.label));
-
-    if (lists[i].length === 0) {
+    if (clauses.length === 0) {
       riskContent.appendChild(
         el("p", "empty-state", "No clauses in this category.")
       );
       return;
     }
 
-    lists[i].forEach((clause) => {
-      const card = el("div", `result-card ${g.cls}`);
+    clauses.forEach((clause) => {
+      const card = el("div", `result-card ${group.cls}`);
 
       card.appendChild(
         el("strong", null, clause.section || clause.clause_id || "Clause")
@@ -518,7 +559,7 @@ function renderRisk(data) {
 
         if (wasThisClauseOpen) return;
 
-        const riskDetails = renderRiskDetails(clause, g.cls);
+        const riskDetails = renderRiskDetails(clause, group.cls);
 
         card.insertAdjacentElement("afterend", riskDetails);
       }
@@ -545,7 +586,33 @@ function renderRisk(data) {
       //     clauseText.scrollHeight <= clauseText.clientHeight + 1;
       // });
     });
+  }
+
+  const riskButtons = groups.map((group, index) => {
+    const selected = index === 0;
+    const button = el(
+      "button",
+      `risk-pill ${group.cls}${selected ? " selected" : ""}`
+    );
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(selected));
+    button.append(
+      el("span", null, `${group.label}: `),
+      el("strong", "risk-count-number", String(lists[index].length))
+    );
+    button.addEventListener("click", () => {
+      riskButtons.forEach((riskButton, buttonIndex) => {
+        const isSelected = buttonIndex === index;
+        riskButton.classList.toggle("selected", isSelected);
+        riskButton.setAttribute("aria-pressed", String(isSelected));
+      });
+      renderRiskGroup(index);
+    });
+    return button;
   });
+
+  riskCounts.replaceChildren(...riskButtons);
+  renderRiskGroup(0);
 }
 
 
@@ -693,6 +760,147 @@ function renderClassification(data) {
   renderCategoryClauses();
 }
 
+function riskLevelClass(level) {
+  const normalized = String(level || "").toLowerCase();
+  if (normalized.includes("high")) return "high";
+  if (normalized.includes("medium")) return "medium";
+  if (normalized.includes("low")) return "low";
+  return "unknown";
+}
+
+function renderRecommendationRow(result, { current, recommended }) {
+  const row = el(
+    "article",
+    `recommendation-row${current ? " current" : ""}${
+      recommended ? " recommended" : ""
+    }`
+  );
+  const identity = el("div", "recommendation-identity");
+  const name = String(result.title || result.website_name || "Website");
+  const initial = name.trim().charAt(0).toUpperCase() || "?";
+  const logo = el("span", "recommendation-logo", initial);
+  const copy = el("div", "recommendation-copy");
+  const titleLine = el("div", "recommendation-title-line");
+  titleLine.appendChild(el("strong", null, name));
+  if (current) titleLine.appendChild(el("span", "recommendation-current", "Current"));
+  copy.append(
+    titleLine,
+    el("span", "recommendation-website", result.website_name || "")
+  );
+  identity.append(logo, copy);
+
+  const score = result.score == null ? NaN : Number(result.score);
+  const scoreClass = riskLevelClass(result.level);
+  const scoreRing = el("div", `recommendation-score-ring ${scoreClass}`);
+  if (Number.isFinite(score)) {
+    scoreRing.style.setProperty(
+      "--recommendation-angle",
+      `${Math.max(0, Math.min(100, score)) * 3.6}deg`
+    );
+    const scoreInner = el("div", "recommendation-score-inner");
+    scoreInner.append(
+      el("strong", null, String(Math.round(score))),
+      el("span", null, "/ 100")
+    );
+    scoreRing.appendChild(scoreInner);
+  } else {
+    scoreRing.appendChild(el("span", "recommendation-score-missing", "—"));
+  }
+
+  const metrics = el("div", "recommendation-metrics");
+  metrics.append(
+    scoreRing,
+    el("strong", `recommendation-level ${scoreClass}`, result.level || "Unknown Risk")
+  );
+
+  row.append(identity, metrics);
+  return row;
+}
+
+function renderRecommendations(data) {
+  if (!data.found || !data.current) {
+    recommendationsContent.replaceChildren(
+      el("p", "empty-state", "Analyze and save this website before comparing recommendations.")
+    );
+    return;
+  }
+
+  const currentRow = renderRecommendationRow(data.current, {
+    current: true,
+    recommended:
+      data.recommendation?.website_name === data.current.website_name,
+  });
+
+  recommendationsContent.replaceChildren();
+  const comparisonCard = el("section", "recommendation-comparison");
+  const comparisonHeader = el("div", "recommendation-comparison-header");
+  comparisonHeader.append(
+    el("strong", "recommendation-domain-badge", `Domain: ${data.domain}`),
+    el("span", "recommendation-comparison-note", "Compared by overall document risk")
+  );
+  const list = el("div", "recommendation-list");
+  list.appendChild(currentRow);
+  (data.comparisons || []).forEach((comparison) => {
+    const isRecommended =
+      data.recommendation?.website_name === comparison.website_name;
+    list.appendChild(
+      renderRecommendationRow(comparison, {
+        current: false,
+        recommended: isRecommended,
+      })
+    );
+  });
+  comparisonCard.append(comparisonHeader, list);
+
+  if (!data.comparisons?.length) {
+    recommendationsContent.append(
+      comparisonCard,
+      el("p", "empty-state", "No other saved websites currently share this domain.")
+    );
+    return;
+  }
+
+  const recommendationName =
+    data.recommendation?.title || data.recommendation?.website_name;
+  if (!recommendationName) {
+    recommendationsContent.append(
+      comparisonCard,
+      el("p", "empty-state", "No overall risk scores are available to compare.")
+    );
+    return;
+  }
+
+  const recommendationSummary = el("div", "recommendation-summary");
+  recommendationSummary.append(
+    el("span", "recommendation-summary-icon", "✓"),
+    el("strong", null, "Recommendation"),
+    el("p", null, recommendationName)
+  );
+  recommendationsContent.append(comparisonCard, recommendationSummary);
+}
+
+async function loadDomainRecommendations(sourceUrl) {
+  if (!sourceUrl) {
+    recommendationsContent?.replaceChildren(
+      el("p", "empty-state", "Analyze a website to see domain recommendations.")
+    );
+    return;
+  }
+
+  try {
+    const data = await getDomainRecommendations(sourceUrl);
+    if (currentSourceUrl !== sourceUrl) return;
+    renderRecommendations(data);
+  } catch (error) {
+    if (currentSourceUrl !== sourceUrl) return;
+    console.error("Could not load domain recommendations:", error);
+    setError(
+      recommendationsContent,
+      error.message || "Could not load domain recommendations."
+    );
+  }
+}
+
 function renderSavedAnalysis(savedAnalysis, sourceUrl) {
   const { summary_data, risk_data, classification_data } = savedAnalysis;
 
@@ -709,7 +917,13 @@ function renderSavedAnalysis(savedAnalysis, sourceUrl) {
   serviceCountElement.textContent = "3/3";
 
   const hostname = new URL(sourceUrl).hostname;
+  if (titleElement && summary_data.title) {
+    titleElement.textContent = summary_data.title;
+  }
   statusElement.textContent = `Loaded saved analysis for ${hostname}.`;
+  currentSourceUrl = sourceUrl;
+  setProjectAnalysisLink(sourceUrl);
+  loadDomainRecommendations(sourceUrl);
 }
 
 // --------------------------------------------------
@@ -717,6 +931,8 @@ function renderSavedAnalysis(savedAnalysis, sourceUrl) {
 // --------------------------------------------------
 
 async function runAnalysis(documentData) {
+  currentSourceUrl = documentData.source_url || null;
+  setProjectAnalysisLink(null);
   const tasks = [
     {
       label: "Summary",
@@ -797,8 +1013,15 @@ async function runAnalysis(documentData) {
             classification_data: classificationData
         };
         const saveResult = await callAPI("/api/analysis/save", savePayload);
+        if (!saveResult?.success) {
+            throw new Error("Analysis was not saved to the database.");
+        }
         console.log("MongoDB save successful:", saveResult);
         statusElement.textContent = "Analysis completed and saved successfully.";
+        setProjectAnalysisLink(documentData.source_url);
+        if (documentData.source_url) {
+          await loadDomainRecommendations(documentData.source_url);
+        }
 
     } catch (error) {
         console.error("MongoDB save failed:", error);
@@ -885,6 +1108,7 @@ async function extractPageText() {
 
   resetResults();
   statusElement.textContent = "Extracting page text...";
+  setProjectAnalysisLink(null);
   if (manualPastePanel) manualPastePanel.hidden = true;
 
   try {
@@ -991,6 +1215,7 @@ async function extractPageText() {
 async function analyzePastedTerms() {
   if (isAnalyzing) return;
   isAnalyzing = true;
+  setProjectAnalysisLink(null);
   if (analyzeButton) analyzeButton.disabled = true;
   if (analyzePastedButton) analyzePastedButton.disabled = true;
 
