@@ -132,6 +132,73 @@ body {
   cursor: wait;
 }
 
+.manual-paste-panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 13px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.manual-paste-panel[hidden],
+.official-terms-link[hidden] {
+  display: none;
+}
+
+.manual-paste-panel h3,
+.manual-paste-panel p {
+  margin: 0;
+}
+
+.manual-paste-panel h3 {
+  font-size: 14px;
+}
+
+.manual-paste-notice {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.official-terms-link {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.manual-paste-panel label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.manual-paste-panel textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.secondary-button {
+  padding: 9px 11px;
+  border: 1px solid #b8d7ce;
+  border-radius: 9px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.secondary-button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

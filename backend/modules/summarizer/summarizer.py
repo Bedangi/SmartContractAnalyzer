@@ -43,6 +43,36 @@ CATEGORIES = (
     "General",
 )
 
+CLAUSE_RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "category": {
+            "type": "string",
+            "enum": list(CATEGORIES),
+        },
+        "summary": {"type": "string"},
+    },
+    "required": ["category", "summary"],
+    "additionalProperties": False,
+}
+
+OVERALL_RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+    },
+    "required": ["summary"],
+    "additionalProperties": False,
+}
+
+
+class SummarizerInputTooLargeError(ValueError):
+    """Raised when a request cannot fit within the configured model context."""
+
+
+class _OutputTokenLimitError(ValueError):
+    pass
+
 
 # ============================================================
 # LEGAL-SPECIFIC PROMPT
@@ -144,6 +174,39 @@ def _parse(raw):
     return result
 
 
+def _validate_response(parsed, schema):
+    expected_fields = set(schema["required"])
+    actual_fields = set(parsed)
+    if actual_fields != expected_fields:
+        missing = expected_fields - actual_fields
+        unexpected = actual_fields - expected_fields
+        raise ValueError(
+            "Invalid JSON response fields. "
+            f"Missing: {sorted(missing)}; "
+            f"unexpected: {sorted(unexpected)}."
+        )
+
+    summary = parsed.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        raise ValueError("JSON response must contain a non-empty summary.")
+
+    if "category" in expected_fields and parsed["category"] not in CATEGORIES:
+        raise ValueError("JSON response contains an unsupported category.")
+
+
+def _estimate_tokens(text):
+    return (len(text.encode("utf-8")) + 2) // 3
+
+
+def _context_usage(system, user, response_schema):
+    context_window = int(os.getenv("SUMMARIZER_CTX", "4096"))
+    schema_text = json.dumps(response_schema, separators=(",", ":"))
+    estimated_input_tokens = _estimate_tokens(
+        f"{system}\n{user}\n{schema_text}"
+    )
+    return context_window, estimated_input_tokens
+
+
 def _category(name):
 
     if not isinstance(name, str):
@@ -185,11 +248,33 @@ def _chat(
     *,
     max_tokens=180,
     model=None,
-    client=None
+    client=None,
+    response_schema=OVERALL_RESPONSE_SCHEMA,
+    stage="summarizer request",
 ):
 
     if client is None:
         client = ollama
+
+    context_window, estimated_input_tokens = _context_usage(
+        system,
+        user,
+        response_schema
+    )
+    context_reserve = 128
+    if max_tokens + context_reserve >= context_window:
+        raise RuntimeError(
+            "Summarizer output budget exceeds the configured context window."
+        )
+
+    available_output_tokens = (
+        context_window - estimated_input_tokens - context_reserve
+    )
+    if available_output_tokens < max_tokens:
+        raise SummarizerInputTooLargeError(
+            f"The {stage} is too large for the configured model context. "
+            "Split the clause or reduce the input and retry."
+        )
 
     started = time.perf_counter()
 
@@ -197,6 +282,7 @@ def _chat(
     response = None
     content = None
     attempts = 0
+    retry_max_tokens = max_tokens
 
     # Try once normally, then retry with stronger
     # repetition controls if generation fails.
@@ -229,7 +315,7 @@ def _chat(
                     }
                 ],
 
-                format="json",
+                format=response_schema,
 
                 options={
                     "temperature": temperature,
@@ -240,7 +326,7 @@ def _chat(
                             "4096"
                         )
                     ),
-                    "num_predict": max_tokens,
+                    "num_predict": retry_max_tokens,
                     "repeat_penalty": repeat_penalty,
                     "repeat_last_n": 64,
                 },
@@ -260,13 +346,18 @@ def _chat(
                 else message.content
             )
 
-            # Validate JSON before accepting a response.
-            parsed = _parse(content)
-
-            if not parsed.get("summary"):
-                raise ValueError(
-                    "JSON response missing summary."
+            done_reason = (
+                response.get("done_reason")
+                if isinstance(response, dict)
+                else getattr(response, "done_reason", None)
+            )
+            if done_reason in {"length", "max_tokens"}:
+                raise _OutputTokenLimitError(
+                    "Qwen stopped at its output token limit."
                 )
+
+            parsed = _parse(content)
+            _validate_response(parsed, response_schema)
 
             last_error = None
             break
@@ -276,6 +367,15 @@ def _chat(
             last_error = exc
 
             if attempt == 0:
+                if isinstance(exc, _OutputTokenLimitError):
+                    expanded_budget = min(
+                        max_tokens * 2,
+                        available_output_tokens
+                    )
+                    if expanded_budget <= retry_max_tokens:
+                        break
+                    retry_max_tokens = expanded_budget
+
                 print(
                     "Generation failed; retrying once...",
                     flush=True
@@ -413,6 +513,8 @@ def analyze_contract(
 
             client=client,
             model=model,
+            response_schema=CLAUSE_RESPONSE_SCHEMA,
+            stage=f"clause '{title}'",
 
             max_tokens=int(
                 os.getenv(
@@ -495,6 +597,8 @@ def analyze_contract(
 
             client=client,
             model=model,
+            response_schema=OVERALL_RESPONSE_SCHEMA,
+            stage="overall contract summary",
 
             max_tokens=int(
                 os.getenv(

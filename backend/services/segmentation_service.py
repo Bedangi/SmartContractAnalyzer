@@ -319,17 +319,103 @@ class SegmentationResult(BaseModel):
     clauses: list[LegalClause]
 
 
+_HEADING_VERBS = {
+    "are",
+    "be",
+    "been",
+    "being",
+    "can",
+    "could",
+    "did",
+    "do",
+    "does",
+    "had",
+    "has",
+    "have",
+    "is",
+    "may",
+    "might",
+    "must",
+    "shall",
+    "should",
+    "was",
+    "were",
+    "will",
+}
+
+_TITLE_SMALL_WORDS = {
+    "a",
+    "an",
+    "and",
+    "as",
+    "at",
+    "by",
+    "for",
+    "in",
+    "of",
+    "on",
+    "or",
+    "the",
+    "to",
+}
+
+
+def _looks_like_plain_heading(text: str) -> bool:
+    heading = text.strip().rstrip(".:")
+    if not heading or len(heading) > 120 or any(
+        punctuation in heading for punctuation in ",;?!"
+    ):
+        return False
+
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'’&/-]*", heading)
+    if not words or any(word.casefold() in _HEADING_VERBS for word in words):
+        return False
+
+    if words[0].casefold() == "no" and len(words) <= 8:
+        return True
+
+    if len(words) == 1:
+        return words[0][0].isupper()
+
+    significant_words = [
+        word for word in words
+        if word.casefold() not in _TITLE_SMALL_WORDS
+    ]
+    if not significant_words:
+        return False
+
+    capitalized = sum(word[0].isupper() for word in significant_words)
+    return capitalized / len(significant_words) >= 0.65
+
+
+def _split_inline_heading(text: str) -> tuple[str, str] | None:
+    match = re.match(r"^([^.!?]{1,120})[.:]\s+(\S.*)$", text.strip())
+    if not match:
+        return None
+
+    heading, body = match.groups()
+    if _looks_like_plain_heading(heading):
+        return heading.strip(), body.strip()
+
+    return None
+
+
 def parse_markdown_to_clauses(markdown_text: str) -> list[dict]:
     """
-    Parses Docling's exported markdown into hierarchical clauses 
-    based on markdown headers (#, ##, ###) and paragraph blocks.
+    Parses Docling markdown and plain text into hierarchical clauses.
     """
     lines = markdown_text.splitlines()
     clauses = []
-    
+
     current_parent = "Introduction"
     current_section = "General"
     current_text_buffer = []
+    current_level = 0
+    heading_stack = {}
+    last_heading_kind = None
+    numbered_level_base = None
+    list_item_count = 0
+    list_base_section = None
 
     def flush_buffer():
         if current_text_buffer:
@@ -337,30 +423,146 @@ def parse_markdown_to_clauses(markdown_text: str) -> list[dict]:
             if text_content:
                 clauses.append({
                     "section": current_section,
-                    "parent_section": current_parent if current_parent != current_section else None,
+                    "parent_section": current_parent,
                     "text": text_content
                 })
             current_text_buffer.clear()
+
+    def set_heading(level, heading, kind):
+        nonlocal current_parent, current_section, current_level
+        nonlocal heading_stack, numbered_level_base, list_item_count
+        nonlocal list_base_section, last_heading_kind
+
+        flush_buffer()
+
+        parent = None
+        for ancestor_level in sorted(heading_stack):
+            if ancestor_level < level:
+                parent = heading_stack[ancestor_level]
+
+        heading_stack = {
+            ancestor_level: value
+            for ancestor_level, value in heading_stack.items()
+            if ancestor_level < level
+        }
+        heading_stack[level] = heading
+
+        current_parent = parent
+        current_section = heading
+        current_level = level
+        last_heading_kind = kind
+        numbered_level_base = None
+        list_item_count = 0
+        list_base_section = None
 
     for line in lines:
         stripped = line.strip()
         if not stripped:
             continue
 
-        # Check for Markdown headers indicating section/clause boundaries
         if stripped.startswith("#"):
-            flush_buffer()
-            # Count header level
             level = len(stripped) - len(stripped.lstrip("#"))
             heading_text = stripped.lstrip("#").strip()
+            if heading_text:
+                set_heading(level, heading_text, "markdown")
+            continue
 
-            if level == 1:
-                current_parent = heading_text
-                current_section = heading_text
+        numbered = re.match(
+            r"^(\d+(?:\.\d+)*)([.)])?\s+(.+)$",
+            stripped
+        )
+        if numbered:
+            number, punctuation, remainder = numbered.groups()
+            marker = f"{number}{punctuation or ''}"
+            if numbered_level_base is None:
+                numbered_level_base = (
+                    current_level
+                    if current_level > 1
+                    and last_heading_kind in {"inline", "lettered"}
+                    else current_level + 1
+                    if current_level
+                    else 1
+                )
+            level = numbered_level_base + number.count(".")
+            inline_heading = _split_inline_heading(remainder)
+
+            if inline_heading:
+                heading_text, body_text = inline_heading
+                section = f"{marker} {heading_text}"
+            elif _looks_like_plain_heading(remainder):
+                section = f"{marker} {remainder.rstrip('.:')}"
+                body_text = ""
             else:
-                current_section = heading_text
-        else:
+                section = marker
+                body_text = remainder
+
+            set_heading(level, section, "numbered")
+            numbered_level_base = level - number.count(".")
+            if body_text:
+                current_text_buffer.append(body_text)
+            continue
+
+        lettered = re.match(
+            r"^(\([A-Za-z]\)|[A-Za-z][.)])\s+(.+)$",
+            stripped
+        )
+        if lettered:
+            marker, remainder = lettered.groups()
+            inline_heading = _split_inline_heading(remainder)
+            if inline_heading:
+                heading_text, body_text = inline_heading
+                section = f"{marker} {heading_text}"
+            elif _looks_like_plain_heading(remainder):
+                section = f"{marker} {remainder.rstrip('.:')}"
+                body_text = ""
+            else:
+                section = marker
+                body_text = remainder
+
+            level = (
+                current_level
+                if last_heading_kind == "lettered"
+                else current_level + 1
+                if current_level
+                else 1
+            )
+            set_heading(level, section, "lettered")
+            if body_text:
+                current_text_buffer.append(body_text)
+            continue
+
+        inline_heading = _split_inline_heading(stripped)
+        if inline_heading:
+            heading_text, body_text = inline_heading
+            level = (
+                current_level
+                if last_heading_kind == "inline"
+                else current_level + 1
+                if current_level
+                else 1
+            )
+            set_heading(level, heading_text, "inline")
+            current_text_buffer.append(body_text)
+            continue
+
+        bullet = re.match(r"^[-*•]\s+.+$", stripped)
+        if bullet:
+            flush_buffer()
+            if list_base_section is None:
+                list_base_section = current_section
+            list_item_count += 1
+            current_parent = list_base_section
+            current_section = (
+                f"{list_base_section} - Item {list_item_count}"
+            )
             current_text_buffer.append(stripped)
+            continue
+
+        if _looks_like_plain_heading(stripped):
+            set_heading(1, stripped.rstrip(".:"), "plain")
+            continue
+
+        current_text_buffer.append(stripped)
 
     flush_buffer()
 

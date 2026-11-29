@@ -1,4 +1,7 @@
 import { currentContract } from "./contractData.js";
+import { extractLegalDocument } from "./extraction.js";
+import { getSiteAdapter } from "./siteAdapters.js";
+import { validatePastedDocument } from "./contentValidation.js";
 
 // --------------------------------------------------
 // 0. ELEMENTS + CONFIG
@@ -16,13 +19,14 @@ const highRiskCountElement = document.getElementById("high-risk-count");
 const serviceCountElement = document.getElementById("service-count");
 const analyzeButton = document.getElementById("analyze-button");
 const documentRiskElement = document.getElementById("document-risk");
+const manualPastePanel = document.getElementById("manual-paste-panel");
+const manualPasteNotice = document.getElementById("manual-paste-notice");
+const manualTermsInput = document.getElementById("manual-terms-input");
+const analyzePastedButton = document.getElementById("analyze-pasted-button");
 let clauseSummaries = [];
 
 // Backend API
 const API_BASE = "http://127.0.0.1:8000";
-
-const MIN_TEXT_LENGTH = 500;
-const MAX_TEXT_LENGTH = 500_000;
 
 let isAnalyzing = false;
 
@@ -76,6 +80,62 @@ function setError(container, message) {
   container.replaceChildren(
     el("p", "empty-state", `Could not complete: ${message}`)
   );
+}
+
+function showManualPaste({ message, sourceUrl, title, termsUrl } = {}) {
+  if (!manualPastePanel) return;
+  manualPastePanel.hidden = false;
+  manualPastePanel.dataset.sourceUrl = sourceUrl || "";
+  manualPastePanel.dataset.title = title || "Pasted Terms";
+  if (manualPasteNotice) {
+    manualPasteNotice.textContent =
+      message || "You can paste the Terms text here to analyze it.";
+  }
+
+  const officialLink = manualPastePanel.querySelector(".official-terms-link");
+  if (officialLink) {
+    if (termsUrl) {
+      officialLink.href = termsUrl;
+      officialLink.hidden = false;
+    } else {
+      officialLink.removeAttribute("href");
+      officialLink.hidden = true;
+    }
+  }
+}
+
+async function segmentAndAnalyzeText({ title, sourceUrl, text }) {
+  const documentData = {
+    document_id: `EXT_${Date.now()}`,
+    title: title || "Legal Document",
+    source_url: sourceUrl,
+    text,
+  };
+  const segmentationRequest = {
+    document_id: documentData.document_id,
+    title: documentData.title,
+    text: documentData.text,
+  };
+
+  statusElement.textContent = "Sending document for segmentation...";
+  const segmentedDocument = await callAPI(
+    "/api/segmentation/analyze",
+    segmentationRequest
+  );
+  const clauses = segmentedDocument.clauses || [];
+  if (!clauses.length) {
+    throw new Error("Segmentation returned no clauses.");
+  }
+
+  const analysisDocument = {
+    ...documentData,
+    ...segmentedDocument,
+    source_url: documentData.source_url,
+    clauses,
+  };
+  clauseCountElement.textContent = clauses.length;
+  statusElement.textContent = `Segmented into ${clauses.length} clauses. Starting analysis...`;
+  await runAnalysis(analysisDocument);
 }
 
 function resetResults() {
@@ -812,9 +872,6 @@ async function analyzeStoredContract() {
 
 // --------------------------------------------------
 // 7. WEBSITE EXTRACTION + SEGMENTATION
-//    Preserved for later; not called in the current flow.
-//    To use it: call extractPageText() instead of
-//    analyzeStoredContract() in the startup section.
 // --------------------------------------------------
 
 async function extractPageText() {
@@ -828,6 +885,7 @@ async function extractPageText() {
 
   resetResults();
   statusElement.textContent = "Extracting page text...";
+  if (manualPastePanel) manualPastePanel.hidden = true;
 
   try {
     const [tab] = await chrome.tabs.query({
@@ -843,6 +901,40 @@ async function extractPageText() {
       titleElement.textContent = tab.title || "Legal Document";
     }
 
+    const adapter = getSiteAdapter(tab.url);
+    const siteIdentity =
+      adapter.id === "generic"
+        ? `${adapter.id}:${new URL(tab.url).hostname.toLowerCase()}`
+        : adapter.id;
+    if (manualPastePanel) {
+      if (
+        manualPastePanel.dataset.siteIdentity &&
+        manualPastePanel.dataset.siteIdentity !== siteIdentity &&
+        manualTermsInput
+      ) {
+        manualTermsInput.value = "";
+      }
+      manualPastePanel.dataset.siteIdentity = siteIdentity;
+    }
+
+    if (adapter.restricted) {
+      const restriction = await extractLegalDocument({
+        tabId: tab.id,
+        pageUrl: tab.url,
+      });
+      if (titleElement) titleElement.textContent = restriction.title;
+      showManualPaste({
+        message:
+          "Netflix’s Terms restrict automated scraping, data extraction, and AI/ML use. SmartContractAnalyzer will not fetch this page. Open the official Terms, and paste text only if you have permission to analyze it.",
+        sourceUrl: adapter.termsUrl,
+        title: "Netflix Terms of Use (pasted)",
+        termsUrl: adapter.termsUrl,
+      });
+      statusElement.textContent =
+        "Automated extraction is disabled for Netflix. Paste the Terms text to continue.";
+      return;
+    }
+
     statusElement.textContent = "Checking for saved site analysis...";
     const savedAnalysis = await getSavedAnalysis(tab.url);
 
@@ -851,115 +943,40 @@ async function extractPageText() {
       return;
     }
 
-    statusElement.textContent = "Waiting for page content to load...";
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: async (minLength, timeoutMs) => {
-        const visibleText = (element) => {
-          const style = getComputedStyle(element);
-
-          if (style.display === "none" || style.visibility === "hidden") {
-            return "";
-          }
-
-          return element.innerText?.trim() || "";
-        };
-
-        const extractPage = () => {
-          const candidates = [
-            ...document.querySelectorAll("main, article, [role='main']"),
-          ];
-
-          let bestText = "";
-
-          for (const element of candidates) {
-            const text = visibleText(element);
-            if (text.length > bestText.length) bestText = text;
-          }
-
-          if (candidates.length === 0) {
-            bestText = visibleText(document.body);
-          }
-
-          return {
-            title: document.title,
-            url: location.href,
-            text: bestText,
-          };
-        };
-
-        const deadline = Date.now() + timeoutMs;
-        let page;
-
-        do {
-          page = extractPage();
-
-          if (page.text.length >= minLength || Date.now() >= deadline) {
-            return page;
-          }
-
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        } while (true);
-      },
-      args: [MIN_TEXT_LENGTH, 15_000],
+    statusElement.textContent = "Trying legal-document extraction strategies...";
+    const extraction = await extractLegalDocument({
+      tabId: tab.id,
+      pageUrl: tab.url,
     });
 
-    const page = results?.[0]?.result;
-
-    if (!page) {
-      throw new Error("Could not extract text from this page.");
+    if (extraction.status !== "success") {
+      const candidate = extraction.diagnostics?.discoveredCandidates?.[0];
+      showManualPaste({
+        message:
+          "No accessible Terms document passed validation. The page may be dynamic, blocked, or require sign-in. You can paste the Terms text instead.",
+        sourceUrl: candidate?.url || tab.url,
+        title: `${tab.title || "Legal Document"} (pasted Terms)`,
+        termsUrl: candidate?.url,
+      });
+      statusElement.textContent =
+        "No validated Terms document was found. Paste the Terms text to continue.";
+      return;
     }
-
-    const extractedText = (page.text || "").trim();
 
     if (titleElement) {
-      titleElement.textContent = page.title || "Untitled page";
+      titleElement.textContent = extraction.title || "Legal Document";
     }
-
-    if (extractedText.length < MIN_TEXT_LENGTH) {
-      throw new Error(
-        "The page did not expose enough Terms text. Wait for the page content to finish loading, then retry."
-      );
-    }
-
-    if (extractedText.length > MAX_TEXT_LENGTH) {
-      throw new Error("The extracted page exceeds 500,000 characters.");
-    }
-
-    const documentData = {
-      document_id: `EXT_${Date.now()}`,
-      title: page.title || "Legal Document",
-      source_url: page.url,
-      text: extractedText,
-    };
-
-    statusElement.textContent = "Sending document for segmentation...";
-
-    // Original LLM segmentation API call, retained for later.
-    const segmentedDocument = await callAPI(
-      "/api/segmentation/analyze",
-      documentData
-    );
-
-    const clauses = segmentedDocument.clauses || [];
-
-    if (!clauses.length) {
-      throw new Error("Segmentation returned no clauses.");
-    }
-
-    const analysisDocument = {
-      ...documentData,
-      ...segmentedDocument,
-      clauses,
-    };
-
-    clauseCountElement.textContent = clauses.length;
-    statusElement.textContent = `Segmented into ${clauses.length} clauses. Starting analysis...`;
-
-    await runAnalysis(analysisDocument);
+    await segmentAndAnalyzeText({
+      title: extraction.title,
+      sourceUrl: extraction.sourceUrl || tab.url,
+      text: extraction.text,
+    });
   } catch (error) {
     console.error("Extraction/segmentation error:", error);
     statusElement.textContent = error.message || "An error occurred.";
+    showManualPaste({
+      message: "Automatic extraction failed. You can paste the Terms text instead.",
+    });
   } finally {
     isAnalyzing = false;
 
@@ -967,6 +984,53 @@ async function extractPageText() {
       analyzeButton.disabled = false;
       analyzeButton.textContent = "Analyze contract";
     }
+    if (analyzePastedButton) analyzePastedButton.disabled = false;
+  }
+}
+
+async function analyzePastedTerms() {
+  if (isAnalyzing) return;
+  isAnalyzing = true;
+  if (analyzeButton) analyzeButton.disabled = true;
+  if (analyzePastedButton) analyzePastedButton.disabled = true;
+
+  try {
+    const validation = validatePastedDocument(
+      manualTermsInput?.value || "",
+      manualPastePanel?.dataset.title || "Pasted Terms"
+    );
+    if (!validation.valid) {
+      throw new Error(validation.reason);
+    }
+
+    let activeTabUrl = "";
+    try {
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        lastFocusedWindow: true,
+      });
+      activeTabUrl = tab?.url || "";
+    } catch (error) {
+      console.warn("Could not read the active tab URL:", error);
+    }
+
+    const sourceUrl =
+      manualPastePanel?.dataset.sourceUrl || activeTabUrl || undefined;
+    await segmentAndAnalyzeText({
+      title: manualPastePanel?.dataset.title || "Pasted Terms",
+      sourceUrl,
+      text: validation.text,
+    });
+  } catch (error) {
+    console.error("Pasted Terms analysis error:", error);
+    statusElement.textContent = error.message || "Could not analyze pasted text.";
+  } finally {
+    isAnalyzing = false;
+    if (analyzeButton) {
+      analyzeButton.disabled = false;
+      analyzeButton.textContent = "Analyze contract";
+    }
+    if (analyzePastedButton) analyzePastedButton.disabled = false;
   }
 }
 
@@ -974,22 +1038,15 @@ async function extractPageText() {
 // 8. STARTUP
 // --------------------------------------------------
 
-// Current flow: use clauses from contractData.js.
-// The live scraping + segmentation flow (extractPageText) remains available.
-// Do not call extractPageText() here unless you want to switch flows.
+// Analyze the active website and retain contractData.js for the stored-contract flow.
 
 function initializeExtension() {
   initTabs();
   analyzeButton?.addEventListener("click", extractPageText);
+  analyzePastedButton?.addEventListener("click", analyzePastedTerms);
 
-  // Automatically analyze the stored contract when the panel opens.
+  // Analyze the active site when the panel opens.
   extractPageText();
-  
-  // initTabs();
-  // analyzeButton?.addEventListener("click", analyzeStoredContract);
-
-  // // Automatically analyze the stored contract when the panel opens.
-  // analyzeStoredContract();
 }
 
 initializeExtension();

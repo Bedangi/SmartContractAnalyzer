@@ -48,6 +48,27 @@
     Analyze contract
   </button>
 
+  <section id="manual-paste-panel" class="manual-paste-panel" hidden>
+    <h3>Analyze pasted Terms</h3>
+    <p id="manual-paste-notice" class="manual-paste-notice"></p>
+    <a
+      class="official-terms-link"
+      href="#"
+      target="_blank"
+      rel="noopener noreferrer"
+      hidden
+    >Open official Terms</a>
+    <label for="manual-terms-input">Terms text</label>
+    <textarea
+      id="manual-terms-input"
+      rows="8"
+      placeholder="Paste the Terms and Conditions text here"
+    ></textarea>
+    <button id="analyze-pasted-button" class="secondary-button" type="button">
+      Analyze pasted text
+    </button>
+  </section>
+
   <nav class="tabs" aria-label="Analysis sections">
     <button class="tab active" data-tab="summary">Summary</button>
     <button class="tab" data-tab="risk">Risk</button>

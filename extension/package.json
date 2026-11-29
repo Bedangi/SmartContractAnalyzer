@@ -1,0 +1,12 @@
+{
+  "name": "smartcontractanalyzer-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@mozilla/readability": "0.6.0",
+    "pdfjs-dist": "4.10.38"
+  }
+}

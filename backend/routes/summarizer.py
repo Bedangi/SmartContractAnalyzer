@@ -4,7 +4,10 @@ from collections import defaultdict
 
 from fastapi import APIRouter, HTTPException
 
-from modules.summarizer.summarizer import analyze_contract
+from modules.summarizer.summarizer import (
+    SummarizerInputTooLargeError,
+    analyze_contract,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -160,6 +163,18 @@ def analyze(document: dict):
 
     except HTTPException:
         raise
+
+    except SummarizerInputTooLargeError as exc:
+        logger.warning(
+            "Summarizer request rejected because it exceeds the model context."
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "The document is too large to summarize. "
+                "Split it into smaller clauses and retry."
+            )
+        ) from exc
 
     except Exception:
         logger.exception("Summarizer analysis failed")
