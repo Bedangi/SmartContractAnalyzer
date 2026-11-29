@@ -608,6 +608,38 @@ async function runAnalysis(documentData) {
 
   serviceCountElement.textContent = `${successCount}/${tasks.length}`;
   statusElement.textContent = `Analysis finished: ${successCount} of ${tasks.length} services succeeded.`;
+  
+    // SAVE TO MONGODB ONLY IF ALL THREE APIs SUCCEEDED
+    // --------------------------------------------------
+    if (results.some(result => result.status === "rejected")) {
+        console.warn("MongoDB save skipped: One or more analysis APIs failed.");
+        return;
+    }
+    try {
+        const summaryData = results[0].value;
+        const riskData = results[1].value;
+        const classificationData = results[2].value;
+
+        // Validate that all three APIs returned usable results.
+        if (!summaryData ||!Array.isArray(summaryData.clauses) || !summaryData.overall_summary || !riskData || !Array.isArray(riskData.clauses) || !riskData.document_risk || !Array.isArray(classificationData)) {
+            throw new Error("One or more analysis APIs returned incomplete data.");
+        }
+
+        const savePayload = {
+            source_document: documentData,
+            summary_data: summaryData,
+            risk_data: riskData,
+            classification_data: classificationData
+        };
+        const saveResult = await callAPI("/api/analysis/save", savePayload);
+        console.log("MongoDB save successful:", saveResult);
+        statusElement.textContent = "Analysis completed and saved successfully.";
+
+    } catch (error) {
+        console.error("MongoDB save failed:", error);
+        statusElement.textContent = "Analysis completed, but saving to MongoDB failed.";
+
+    }
 }
 
 // --------------------------------------------------
@@ -824,17 +856,17 @@ async function extractPageText() {
 // Do not call extractPageText() here unless you want to switch flows.
 
 function initializeExtension() {
-  // initTabs();
-  // analyzeButton?.addEventListener("click", extractPageText);
-
-  // // Automatically analyze the stored contract when the panel opens.
-  // extractPageText();
-  
   initTabs();
-  analyzeButton?.addEventListener("click", analyzeStoredContract);
+  analyzeButton?.addEventListener("click", extractPageText);
 
   // Automatically analyze the stored contract when the panel opens.
-  analyzeStoredContract();
+  extractPageText();
+  
+  // initTabs();
+  // analyzeButton?.addEventListener("click", analyzeStoredContract);
+
+  // // Automatically analyze the stored contract when the panel opens.
+  // analyzeStoredContract();
 }
 
 initializeExtension();

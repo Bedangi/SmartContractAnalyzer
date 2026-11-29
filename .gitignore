@@ -124,3 +124,4 @@ desktop.ini
 *.bak
 # Trained ML models
 backend/modules/risk/models/
+# python -m pip freeze > requirements.txt
