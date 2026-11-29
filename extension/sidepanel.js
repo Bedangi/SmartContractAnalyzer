@@ -45,6 +45,22 @@ async function callAPI(path, documentData) {
   return response.json();
 }
 
+async function getSavedAnalysis(sourceUrl) {
+  const query = new URLSearchParams({ source_url: sourceUrl });
+  const response = await fetch(
+    `${API_BASE}/api/analysis/site?${query.toString()}`
+  );
+
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error(
+      `/api/analysis/site failed (${response.status}): ${details}`
+    );
+  }
+
+  return response.json();
+}
+
 // --------------------------------------------------
 // 2. DOM HELPERS
 // --------------------------------------------------
@@ -114,9 +130,12 @@ function renderSummary(data) {
   clauseSummaries = Array.isArray(data.clauses) ? data.clauses : [];
 
   summaryContent.classList.remove("empty-state");
-  summaryContent.replaceChildren(
+  const summaryCard = el("div", "result-card");
+  summaryCard.append(
+    el("h4", null, "Overall Summary"),
     el("p", null, data.overall_summary || "No summary returned.")
   );
+  summaryContent.replaceChildren(summaryCard);
 }
 
 
@@ -225,7 +244,9 @@ function renderRiskDetails(clause, riskClass) {
       el(
         "p",
         "empty-state",
-        "No categories crossed their configured thresholds."
+        clause.flag
+          ? "One or more categories crossed their configured thresholds."
+          : "No categories crossed their configured thresholds."
       )
     );
   } else {
@@ -471,83 +492,164 @@ function renderRisk(data) {
 function renderClassification(data) {
   const clauses = Array.isArray(data.clauses) ? data.clauses : [];
 
-  const tally = {};
+  const tally = new Map();
   clauses.forEach((c) => {
     const cat = c.category || "Uncategorized";
-    tally[cat] = (tally[cat] || 0) + 1;
+    tally.set(cat, (tally.get(cat) || 0) + 1);
   });
 
-  categoryCounts.replaceChildren(
-    ...Object.entries(tally).map(([cat, n]) =>
-      el("span", "category-pill", `${cat}: ${n}`)
-    )
-  );
-
+  categoryCounts.replaceChildren();
   classificationContent.replaceChildren();
 
   if (clauses.length === 0) {
+    categoryCounts.replaceChildren();
     classificationContent.appendChild(
       el("p", "empty-state", "No classifications returned.")
     );
     return;
   }
 
-  clauses.forEach((clause) => {
-    const card = el("div", "result-card");
-    const conf =
-      clause.confidence != null ? ` (Confidence: ${clause.confidence})` : "";
-
-    card.appendChild(
-      el("strong", null, `${clause.category || "Uncategorized"}${conf}`)
+  const categories = [...tally.keys()];
+  let selectedCategory = categories[0];
+  const filters = categories.map((category) => {
+    const filter = el("button", "category-filter");
+    const name = el("span", "category-filter-name", category);
+    const count = el(
+      "span",
+      "category-filter-count",
+      String(tally.get(category))
     );
-    
-    // Compact two-line clause preview.
-    const clauseText = el(
-      "p",
-      "classification-clause-preview",
-      clause.clause || clause.text || ""
-    );
-    
-    card.appendChild(clauseText);
-    
-    // Reason appears below the clause.
-    let reasonText = null;
 
-    if (clause.reason) {
-      reasonText = el(
-        "p",
-        "classification-reason-preview",
-        `Reason: ${clause.reason}`
+    filter.type = "button";
+    filter.setAttribute("aria-controls", "classification-content");
+    filter.setAttribute("aria-pressed", String(category === selectedCategory));
+    filter.append(name, count);
+
+    return { category, filter };
+  });
+
+  function renderCategoryClauses() {
+    const matchingClauses = clauses.filter(
+      (clause) =>
+        (clause.category || "Uncategorized") === selectedCategory
+    );
+
+    classificationContent.replaceChildren();
+    matchingClauses.forEach((clause) => {
+      const card = el("div", "result-card");
+      const header = el("div", "classification-card-header");
+
+      header.appendChild(
+        el(
+          "strong",
+          "classification-category",
+          clause.category || "Uncategorized"
+        )
       );
 
-      card.appendChild(reasonText);
-    }
+      if (clause.confidence != null) {
+        const confidenceValue = Number(clause.confidence);
+        const confidence = Number.isFinite(confidenceValue)
+          ? confidenceValue.toFixed(3)
+          : String(clause.confidence);
 
-    // Read more / Read less button.
-    const readMoreButton = el(
-      "button",
-      "read-more-button",
-      "Read more"
-    );
-
-    readMoreButton.type = "button";
-
-    readMoreButton.addEventListener("click", () => {
-      const expanded = clauseText.classList.toggle("expanded");
-      
-      if (reasonText) {
-        reasonText.classList.toggle("expanded", expanded);
+        header.appendChild(
+          el("span", "classification-confidence", `Confidence: ${confidence}`)
+        );
       }
 
-      readMoreButton.textContent = expanded
-        ? "Read less"
-        : "Read more";
+      card.appendChild(header);
+
+      // Compact two-line clause preview.
+      const clauseText = el(
+        "p",
+        "classification-clause-preview",
+        clause.clause || clause.text || ""
+      );
+
+      card.appendChild(clauseText);
+
+      // Reason appears below the clause.
+      let reasonText = null;
+      const reason = String(clause.reason || "").trim();
+      const genericSvmReason =
+        /^Classified by the local calibrated SVM model\.?$/i.test(reason);
+      const hasSpecificReason =
+        reason &&
+        clause.classification_method !== "local_ml" &&
+        !genericSvmReason;
+
+      if (hasSpecificReason) {
+        reasonText = el(
+          "p",
+          "classification-reason-preview",
+          `Reason: ${reason}`
+        );
+
+        card.appendChild(reasonText);
+      }
+
+      // Read more / Read less button.
+      const readMoreButton = el(
+        "button",
+        "read-more-button",
+        "Read more"
+      );
+
+      readMoreButton.type = "button";
+
+      readMoreButton.addEventListener("click", () => {
+        const expanded = clauseText.classList.toggle("expanded");
+
+        if (reasonText) {
+          reasonText.classList.toggle("expanded", expanded);
+        }
+
+        readMoreButton.textContent = expanded
+          ? "Read less"
+          : "Read more";
+      });
+
+      card.appendChild(readMoreButton);
+
+      classificationContent.appendChild(card);
     });
+  }
 
-    card.appendChild(readMoreButton);
-
-    classificationContent.appendChild(card);
+  filters.forEach(({ category, filter }) => {
+    filter.addEventListener("click", () => {
+      selectedCategory = category;
+      filters.forEach(({ category: filterCategory, filter: button }) => {
+        const selected = filterCategory === selectedCategory;
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-pressed", String(selected));
+      });
+      renderCategoryClauses();
+    });
   });
+
+  categoryCounts.replaceChildren(...filters.map(({ filter }) => filter));
+  filters[0].filter.classList.add("selected");
+  renderCategoryClauses();
+}
+
+function renderSavedAnalysis(savedAnalysis, sourceUrl) {
+  const { summary_data, risk_data, classification_data } = savedAnalysis;
+
+  if (!summary_data || !risk_data || !classification_data) {
+    throw new Error("Saved analysis is incomplete.");
+  }
+
+  renderSummary(summary_data);
+  renderRisk(risk_data);
+  renderClassification(classification_data);
+
+  const clauseCount = summary_data.clauses?.length || 0;
+  clauseCountElement.textContent = String(clauseCount);
+  serviceCountElement.textContent = "3/3";
+
+  const hostname = new URL(sourceUrl).hostname;
+  statusElement.textContent = `Loaded saved analysis for ${hostname}.`;
 }
 
 // --------------------------------------------------
@@ -618,7 +720,10 @@ async function runAnalysis(documentData) {
     try {
         const summaryData = results[0].value;
         const riskData = results[1].value;
-        const classificationData = results[2].value;
+        const classificationResponse = results[2].value;
+        const classificationData = Array.isArray(classificationResponse)
+            ? classificationResponse
+            : classificationResponse?.clauses;
 
         // Validate that all three APIs returned usable results.
         if (!summaryData ||!Array.isArray(summaryData.clauses) || !summaryData.overall_summary || !riskData || !Array.isArray(riskData.clauses) || !riskData.document_risk || !Array.isArray(classificationData)) {
@@ -734,9 +839,22 @@ async function extractPageText() {
       throw new Error("Open a regular website before using the extension.");
     }
 
+    if (titleElement) {
+      titleElement.textContent = tab.title || "Legal Document";
+    }
+
+    statusElement.textContent = "Checking for saved site analysis...";
+    const savedAnalysis = await getSavedAnalysis(tab.url);
+
+    if (savedAnalysis.found) {
+      renderSavedAnalysis(savedAnalysis, tab.url);
+      return;
+    }
+
+    statusElement.textContent = "Waiting for page content to load...";
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: () => {
+      func: async (minLength, timeoutMs) => {
         const visibleText = (element) => {
           const style = getComputedStyle(element);
 
@@ -747,38 +865,43 @@ async function extractPageText() {
           return element.innerText?.trim() || "";
         };
 
-        const candidates = [
-          ...document.querySelectorAll("main, article, [role='main']"),
-        ];
+        const extractPage = () => {
+          const candidates = [
+            ...document.querySelectorAll("main, article, [role='main']"),
+          ];
 
-        let bestText = "";
+          let bestText = "";
 
-        for (const element of candidates) {
-          const text = visibleText(element);
-          if (text.length > bestText.length) bestText = text;
-        }
+          for (const element of candidates) {
+            const text = visibleText(element);
+            if (text.length > bestText.length) bestText = text;
+          }
 
-        if (!bestText) {
-          bestText = visibleText(document.body);
-        }
+          if (candidates.length === 0) {
+            bestText = visibleText(document.body);
+          }
 
-        const dialogText = [
-          ...document.querySelectorAll("[role='dialog'], dialog[open]"),
-        ]
-          .map(visibleText)
-          .filter(Boolean)
-          .join("\n\n");
-
-        if (dialogText.length > bestText.length) {
-          bestText = dialogText;
-        }
-
-        return {
-          title: document.title,
-          url: location.href,
-          text: bestText,
+          return {
+            title: document.title,
+            url: location.href,
+            text: bestText,
+          };
         };
+
+        const deadline = Date.now() + timeoutMs;
+        let page;
+
+        do {
+          page = extractPage();
+
+          if (page.text.length >= minLength || Date.now() >= deadline) {
+            return page;
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        } while (true);
       },
+      args: [MIN_TEXT_LENGTH, 15_000],
     });
 
     const page = results?.[0]?.result;
@@ -795,7 +918,7 @@ async function extractPageText() {
 
     if (extractedText.length < MIN_TEXT_LENGTH) {
       throw new Error(
-        "Not enough page text found. Open the full Terms or Privacy Policy page."
+        "The page did not expose enough Terms text. Wait for the page content to finish loading, then retry."
       );
     }
 
