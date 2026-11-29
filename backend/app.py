@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from routes.summarizer import router as summarizer_router
@@ -6,8 +8,9 @@ from routes.risk import router as risk_router
 from routes.classification import router as classification_router
 from routes.segmentation import router as segmentation_router
 
-from database import save_analysis_document
-from fastapi import HTTPException
+from database import get_saved_analysis_for_site, save_analysis_document
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Smart Contract Analyzer API",
@@ -60,6 +63,28 @@ def health_check():
         "status": "ok"
     }
     
+
+@app.get("/api/analysis/site")
+def get_site_analysis(source_url: str):
+    try:
+        saved_analysis = get_saved_analysis_for_site(source_url)
+        return {
+            "found": saved_analysis is not None,
+            **(saved_analysis or {}),
+        }
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=str(e)
+        ) from e
+
+    except Exception:
+        logger.exception("Failed to look up saved site analysis")
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to look up saved analysis."
+        ) from None
 
 
 @app.post("/api/analysis/save")

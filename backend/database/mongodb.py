@@ -68,6 +68,119 @@ def test_connection():
         print("MongoDB connection failed:", repr(e))
         raise
 
+
+def get_saved_analysis_for_site(source_url: str):
+    parsed_url = urlparse(source_url)
+    hostname = (parsed_url.hostname or "").lower().rstrip(".")
+
+    if parsed_url.scheme not in ("http", "https") or not hostname:
+        raise ValueError("A valid website URL is required.")
+
+    hostnames = {hostname}
+    if hostname.startswith("www."):
+        hostnames.add(hostname[4:])
+    else:
+        hostnames.add(f"www.{hostname}")
+
+    saved = collection.find_one(
+        {
+            "website_name": {"$in": list(hostnames)},
+            "overall_summary": {"$exists": True, "$ne": ""},
+            "segmented_clauses": {"$exists": True, "$ne": []},
+        },
+        sort=[("created_at", -1)]
+    )
+
+    if saved is None:
+        return None
+
+    segmented_clauses = saved.get("segmented_clauses", [])
+    summary_clauses = []
+    risk_clauses = []
+    classification_clauses = []
+    ranked_clauses = {
+        "High Risk": [],
+        "Medium Risk": [],
+        "Low Risk": [],
+    }
+
+    for clause in segmented_clauses:
+        clause_id = clause.get("clause_id")
+        text = clause.get("text", "")
+        section = clause.get("section", "")
+        risk = clause.get("risk") or {}
+        risk_level = risk.get("level", "Low Risk")
+        risk_result = {
+            "clause_id": clause_id,
+            "section": section,
+            "text": text,
+            "risk_score": risk.get("score", 0),
+            "risk_level": risk_level,
+            "labels": clause.get("labels", []),
+            "red_flags": clause.get("red_flags", []),
+            "all_probabilities": clause.get("all_probabilities", {}),
+            "flag": clause.get("flag", False),
+        }
+
+        summary_clauses.append({
+            "id": clause_id,
+            "section": section,
+            "original_text": text,
+            "summary": clause.get("summary", ""),
+        })
+        risk_clauses.append(risk_result)
+        classification_clauses.append({
+            "id": clause_id,
+            "clause": text,
+            "text": text,
+            "category": clause.get("category", "Uncategorized"),
+            "reason": clause.get("reason", ""),
+            "confidence": clause.get("confidence"),
+        })
+
+        normalized_level = str(risk_level).lower()
+        group_name = (
+            "High Risk" if "high" in normalized_level
+            else "Medium Risk" if "medium" in normalized_level
+            else "Low Risk"
+        )
+        ranked_clauses[group_name].append(risk_result)
+
+    overall_risk = saved.get("overall_risk") or {}
+    title = saved.get("title") or saved.get("website_name")
+    document_id = saved.get("document_id")
+    document_risk = {
+        "score": overall_risk.get("score", 0),
+        "level": overall_risk.get("level", "Unknown Risk"),
+        "flagged_clauses": sum(
+            1 for clause in segmented_clauses if clause.get("flag")
+        ),
+        "total_clauses": len(segmented_clauses),
+    }
+
+    return {
+        "source_url": saved.get("source_url"),
+        "summary_data": {
+            "document_id": document_id,
+            "title": title,
+            "overall_summary": saved.get("overall_summary", ""),
+            "clauses": summary_clauses,
+        },
+        "risk_data": {
+            "document_id": document_id,
+            "title": title,
+            "clauses": risk_clauses,
+            "ranked_clauses": ranked_clauses,
+            "document_risk": document_risk,
+        },
+        "classification_data": {
+            "document_id": document_id,
+            "title": title,
+            "clauses": classification_clauses,
+        },
+    }
+
+
 def save_analysis_document(
     source_document: dict,
     summary_data: dict,
@@ -144,6 +257,9 @@ def save_analysis_document(
             },
 
             "flag": bool(risk.get("red_flags")),
+            "labels": risk.get("labels", []),
+            "red_flags": risk.get("red_flags", []),
+            "all_probabilities": risk.get("all_probabilities", {}),
 
             "category": classification["category"],
 
@@ -175,6 +291,8 @@ def save_analysis_document(
 
     # Final MongoDB document.
     document = {
+        "document_id": source_document.get("document_id"),
+        "title": title,
         "website_name": website_name,
         "source_url": source_url,
 
