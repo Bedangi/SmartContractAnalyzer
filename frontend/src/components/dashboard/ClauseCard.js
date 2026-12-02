@@ -1,3 +1,5 @@
+import ExpandableText from "../common/ExpandableText";
+
 function ClauseCard({
   title,
   riskLevel,
@@ -82,7 +84,8 @@ function ClauseCard({
         </div>
 
         {/* Clause Text */}
-        <p
+        <ExpandableText
+          text={`"${text || ""}"`}
           className={`
             text-body-md
             text-on-surface-variant
@@ -91,9 +94,7 @@ function ClauseCard({
             border-l-2
             ${backgroundStyle}
           `}
-        >
-          "{text}"
-        </p>
+        />
 
       </div>
 

@@ -221,9 +221,6 @@ function AnalysisView() {
           selectedClauseData={selectedClauseData}
           selectedClauseAnalysis={selectedClauseAnalysis}
           selectedClauseSummary={selectedClauseSummary}
-          overallSummary={
-            sourceUrl ? displayedSummary?.overall_summary : undefined
-          }
         />
 
       </div>

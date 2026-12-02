@@ -105,6 +105,7 @@ def _site_display_name(source_url, fallback):
         known_names = {
             "crunchyroll": "Crunchyroll",
             "disneyplus": "Disney+",
+            "listenfree": "Listen Free",
             "netflix": "Netflix",
             "primevideo": "Amazon Prime Video",
             "spotify": "Spotify",
@@ -146,6 +147,7 @@ def _classify_domain(source_url, title, website_name):
     music_terms = (
         "music", "spotify", "soundcloud", "deezer", "tidal",
         "bandcamp", "pandora", "audiomack", "gaana", "jiosaavn",
+        "listenfree",
     )
     if any(term in compact for term in anime_terms):
         return "anime"
@@ -164,6 +166,28 @@ def _saved_or_classified_domain(document):
         document.get("title"),
         document.get("website_name"),
     )
+
+
+def _saved_domain_for_source_url(source_url):
+    if not source_url:
+        return None
+
+    hostname = (urlparse(source_url).hostname or "").lower().rstrip(".")
+    if not hostname:
+        return None
+
+    hostnames = {hostname}
+    if hostname.startswith("www."):
+        hostnames.add(hostname[4:])
+    else:
+        hostnames.add(f"www.{hostname}")
+
+    saved = collection.find_one(
+        {"website_name": {"$in": list(hostnames)}},
+        sort=[("created_at", -1)],
+    )
+    domain = saved.get("domain") if saved else None
+    return domain.strip() if isinstance(domain, str) and domain.strip() else None
 
 
 def _saved_site_query(hostnames):
@@ -188,9 +212,9 @@ def _recommendation_row(document):
         "document_id": document.get("document_id"),
         "title": _site_display_name(
             document.get("source_url"),
-            document.get("website_name") or document.get("title"),
+            _recommendation_website_name(document) or document.get("title"),
         ),
-        "website_name": document.get("website_name"),
+        "website_name": _recommendation_website_name(document),
         "source_url": document.get("source_url"),
         "score": _recommendation_score(document),
         "level": (document.get("overall_risk") or {}).get(
@@ -202,6 +226,17 @@ def _recommendation_row(document):
 def _website_key(website_name):
     hostname = (website_name or "").lower().rstrip(".")
     return hostname[4:] if hostname.startswith("www.") else hostname
+
+
+def _recommendation_website_name(document):
+    return (
+        document.get("website_name")
+        or (
+            urlparse(document.get("source_url")).hostname
+            if document.get("source_url")
+            else None
+        )
+    )
 
 
 def test_connection():
@@ -332,7 +367,9 @@ def get_domain_recommendations_for_site(source_url: str):
 
     domain = _saved_or_classified_domain(current_document)
     current = _recommendation_row(current_document)
-    current["website_name"] = current_document.get("website_name") or hostname
+    current["website_name"] = (
+        _recommendation_website_name(current_document) or hostname
+    )
 
     comparisons = []
     seen_websites = {
@@ -342,9 +379,6 @@ def get_domain_recommendations_for_site(source_url: str):
     matching_documents = collection.find(
         {
             "overall_risk.score": {"$exists": True},
-            "overall_summary": {"$exists": True, "$ne": ""},
-            "segmented_clauses": {"$exists": True, "$ne": []},
-            "website_name": {"$exists": True, "$ne": ""},
         },
         {
             "document_id": 1,
@@ -353,11 +387,13 @@ def get_domain_recommendations_for_site(source_url: str):
             "source_url": 1,
             "overall_risk": 1,
             "created_at": 1,
+            "domain": 1,
         }
     ).sort("created_at", -1)
 
     for document in matching_documents:
-        website_key = _website_key(document.get("website_name"))
+        website_name = _recommendation_website_name(document)
+        website_key = _website_key(website_name)
         if not website_key or website_key in seen_websites:
             continue
 
@@ -367,7 +403,7 @@ def get_domain_recommendations_for_site(source_url: str):
 
         seen_websites.add(website_key)
         document_domain = _saved_or_classified_domain(document)
-        if document_domain != domain:
+        if document_domain.casefold() != domain.casefold():
             continue
 
         comparisons.append(_recommendation_row(document))
@@ -492,7 +528,7 @@ def save_analysis_document(
         source_document.get("title")
         or summary_data.get("title")
     )
-    title = _clean_document_title(fallback_title)
+    title = _site_display_name(source_url, fallback_title)
 
     if source_url:
         website_name = urlparse(source_url).hostname or title
@@ -518,7 +554,8 @@ def save_analysis_document(
             "level": risk_overall["level"]
         },
 
-        "domain": _classify_domain(source_url, title, website_name),
+        "domain": _saved_domain_for_source_url(source_url)
+        or _classify_domain(source_url, title, website_name),
 
         "created_at": datetime.now(timezone.utc)
     }

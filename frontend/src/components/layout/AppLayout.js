@@ -1,7 +1,4 @@
 import Sidebar from "./Sidebar";
-import TopNavbar from "./TopNavbar";
-import BottomNavbar from "./BottomNavbar";
-import FloatingActionButton from "./FloatingActionButton";
 
 function AppLayout({ children ,activePage = "Dashboard"}) {
   return (
@@ -11,9 +8,9 @@ function AppLayout({ children ,activePage = "Dashboard"}) {
 
       <main className="flex flex-col h-full overflow-hidden lg:ml-64">
 
-        <TopNavbar activePage={activePage} />
+        {/* <TopNavbar activePage={activePage} /> */}
 
-        <div className="flex-1 mt-16 overflow-y-auto p-lg lg:p-xl scroll-smooth">
+        <div className="flex-1 overflow-y-auto p-lg lg:p-xl scroll-smooth">
 
           <div className="mx-auto max-w-container-max">
             {children}

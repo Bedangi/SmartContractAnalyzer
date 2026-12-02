@@ -1,170 +1,58 @@
 import ComparisonCell from "./ComparisonCell";
 import VerdictCell from "./VerdictCell";
 
-function ComparisonTable({
-  companies,
-  rows,
-  verdicts,
-  selectedCompany,
-  onCompanySelect,
-}) {
+function borderForRisk(type) {
+  if (type === "danger") return "border-l-error";
+  if (type === "warning") return "border-l-amber-500";
+  if (type === "safe") return "border-l-secondary";
+  return "border-l-primary";
+}
+
+function ComparisonTable({ companies, rows, verdicts }) {
+  const riskLevelRow = rows.find((row) => row.id === "level");
+
   return (
-    <div className="overflow-hidden border shadow-sm bg-surface rounded-2xl border-outline-variant">
+    <div className="space-y-4">
+      {companies.map((company) => (
+        <article
+          key={company.id}
+          className={`overflow-hidden rounded-2xl border border-l-4 bg-white shadow-sm ${borderForRisk(
+            riskLevelRow?.values[company.id]?.type
+          )}`}
+        >
+          <header className="flex items-center justify-between gap-4 bg-gradient-to-r from-primary-container/20 via-white to-white px-lg py-md">
+            <div className="flex items-center min-w-0 gap-3">
+              {/* <div className="flex items-center justify-center font-bold h-11 w-11 shrink-0 rounded-xl bg-primary-container text-on-primary-container">
+                {company.abbreviation || initialsFor(company.name)}
+              </div> */}
+              <div className="min-w-0">
+                <h3 className="truncate font-title-md text-primary">
+                  {company.name}
+                </h3>
+                {company.type === "current" && (
+                  <span className="text-xs font-semibold tracking-wide uppercase text-on-surface-variant">
+                    Current website
+                  </span>
+                )}
+              </div>
+            </div>
+          </header>
 
-      <div className="overflow-x-auto">
-
-        <table className="w-full text-left border-collapse">
-
-          {/* Header */}
-          <thead>
-
-            <tr className="bg-surface-container-low">
-
-              <th className="w-1/5 p-6 border-b border-outline-variant font-title-md text-on-surface-variant">
-                Features
-              </th>
-
-              {companies.map((company) => {
-                const isSelected = selectedCompany === company.id;
-
-                return (
-                    <th
-                    key={company.id}
-                    onClick={() => onCompanySelect(company.id)}
-                    className={`
-                        p-6
-                        border-b
-                        border-outline-variant
-                        w-1/4
-                        cursor-pointer
-                        transition-colors
-                        ${
-                        isSelected
-                            ? "bg-primary/5"
-                            : "hover:bg-surface-container"
-                        }
-                    `}
-                    >
-
-                  <div className="flex items-center gap-3">
-
-                    <div
-                      className={`
-                        w-10
-                        h-10
-                        rounded-lg
-                        flex
-                        items-center
-                        justify-center
-                        font-bold
-                        ${
-                          company.type === "current"
-                            ? "bg-primary-container text-on-primary-container"
-                            : "bg-surface-container-highest text-primary"
-                        }
-                      `}
-                    >
-                      {company.abbreviation}
-                    </div>
-
-                    <div>
-
-                      <div
-                        className={`
-                          font-title-md
-                          ${
-                            company.type === "current"
-                              ? "text-primary"
-                              : ""
-                          }
-                        `}
-                      >
-                        {company.name}
-                      </div>
-
-                      {company.type === "current" && (
-                        <div className="font-label-sm text-outline">
-                          CURRENT TARGET
-                        </div>
-                      )}
-
-                    </div>
-
-                  </div>
-
-                </th>
-                );
-            })}
-
-            </tr>
-
-          </thead>
-
-          {/* Body */}
-          <tbody className="divide-y divide-outline-variant">
-
+          <div className="grid gap-3 p-lg sm:grid-cols-2 xl:grid-cols-3">
             {rows.map((row) => (
-              <tr
+              <ComparisonCell
                 key={row.id}
-                className="transition-all hover:bg-surface-container-lowest hover:translate-x-1"
-              >
-
-                {/* Feature */}
-                <td className="p-6 align-top">
-
-                  <div className="font-bold text-on-surface">
-                    {row.feature}
-                  </div>
-
-                  <div className="text-xs text-outline">
-                    {row.description}
-                  </div>
-
-                </td>
-
-                {/* Companies */}
-                {companies.map((company) => (
-                  <ComparisonCell
-                    key={company.id}
-                    value={row.values[company.id]}
-                    selected={selectedCompany === company.id}
-                  />
-                ))}
-
-              </tr>
+                feature={row.feature}
+                value={row.values[company.id]}
+              />
             ))}
+          </div>
 
-            {/* Verdict */}
-            <tr className="bg-surface-container-low">
-
-              <td className="p-6 align-top">
-
-                <div className="font-bold text-primary">
-                  Final Verdict
-                </div>
-
-                <div className="text-xs text-outline">
-                  AI Synthesis
-                </div>
-
-              </td>
-
-              {companies.map((company) => (
-                <VerdictCell
-                  key={company.id}
-                    verdict={verdicts[company.id]}
-                    selected={selectedCompany === company.id}
-                />
-              ))}
-
-            </tr>
-
-          </tbody>
-
-        </table>
-
-      </div>
-
+          <div className="px-lg pb-lg">
+            <VerdictCell verdict={verdicts[company.id]} />
+          </div>
+        </article>
+      ))}
     </div>
   );
 }

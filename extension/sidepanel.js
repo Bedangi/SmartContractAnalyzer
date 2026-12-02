@@ -92,6 +92,32 @@ async function getDomainRecommendations(sourceUrl) {
 // --------------------------------------------------
 // 2. DOM HELPERS
 // --------------------------------------------------
+function attachReadMoreToggle(button, elements) {
+  const targets = Array.isArray(elements) ? elements : [elements];
+
+  const updateVisibility = () => {
+    // If any target is currently expanded, always keep "Read less" visible
+    if (targets.some((el) => el.classList.contains("expanded"))) {
+      button.hidden = false;
+      return;
+    }
+
+    // Check if any clamped element actually overflows its container
+    const isTruncated = targets.some(
+      (el) => el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1
+    );
+    button.hidden = !isTruncated;
+  };
+
+  // Hide by default until layout confirms overflow
+  button.hidden = true;
+
+  // Re-check automatically when tabs switch from hidden to visible or window resizes
+  const observer = new ResizeObserver(updateVisibility);
+  targets.forEach((el) => observer.observe(el));
+
+  return updateVisibility;
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -519,7 +545,9 @@ function renderRisk(data) {
       );
 
       readMoreButton.type = "button";
-
+      
+      const syncReadMore = attachReadMoreToggle(readMoreButton, clauseText);
+      
       readMoreButton.addEventListener("click", (event) => {
         event.stopPropagation();
 
@@ -528,6 +556,7 @@ function renderRisk(data) {
         readMoreButton.textContent = expanded
           ? "Read less"
           : "Read more";
+        syncReadMore();
       });
 
       card.appendChild(readMoreButton);
@@ -580,11 +609,7 @@ function renderRisk(data) {
 
       riskContent.appendChild(card);
 
-      // Show Read more only when the text exceeds two lines.
-      // requestAnimationFrame(() => {
-      //   readMoreButton.hidden =
-      //     clauseText.scrollHeight <= clauseText.clientHeight + 1;
-      // });
+      
     });
   }
 
@@ -724,6 +749,14 @@ function renderClassification(data) {
       );
 
       readMoreButton.type = "button";
+      
+      const expandableTargets = reasonText
+        ? [clauseText, reasonText]
+        : [clauseText];
+      const syncReadMore = attachReadMoreToggle(
+        readMoreButton,
+        expandableTargets
+      );
 
       readMoreButton.addEventListener("click", () => {
         const expanded = clauseText.classList.toggle("expanded");
@@ -735,6 +768,7 @@ function renderClassification(data) {
         readMoreButton.textContent = expanded
           ? "Read less"
           : "Read more";
+        syncReadMore();
       });
 
       card.appendChild(readMoreButton);

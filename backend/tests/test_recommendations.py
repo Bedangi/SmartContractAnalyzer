@@ -25,8 +25,13 @@ class FakeCollection:
             document
             for document in self.documents
             if document.get("website_name") in hostnames
-            and document.get("overall_summary")
-            and document.get("segmented_clauses")
+            and (
+                "overall_summary" not in query
+                or (
+                    document.get("overall_summary")
+                    and document.get("segmented_clauses")
+                )
+            )
         ]
         if sort:
             matches.sort(
@@ -36,14 +41,16 @@ class FakeCollection:
         return matches[0] if matches else None
 
     def find(self, query, projection=None):
-        return FakeCursor([
-            document
-            for document in self.documents
-            if "score" in document.get("overall_risk", {})
-            and document.get("overall_summary")
-            and document.get("segmented_clauses")
-            and document.get("website_name")
-        ])
+        results = []
+        for document in self.documents:
+            if "score" not in document.get("overall_risk", {}):
+                continue
+            results.append({
+                key: document[key]
+                for key, included in (projection or {}).items()
+                if included and key in document
+            })
+        return FakeCursor(results)
 
     def insert_one(self, document):
         stored = dict(document)
@@ -82,6 +89,12 @@ class RecommendationTests(unittest.TestCase):
             saved_document("netflix", "netflix.com", 62),
             saved_document("disney", "disneyplus.com", 28),
             saved_document("crunchyroll", "crunchyroll.com", 49, domain="anime"),
+            saved_document(
+                "annie-watch",
+                "anniewatch.tv",
+                33,
+                domain="anime",
+            ),
             saved_document("old-prime", "primevideo.com", 20, created_at=1),
             saved_document("spotify", "spotify.com", 15, domain="music"),
         ]
@@ -106,6 +119,16 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(result["recommendation"]["website_name"], "disneyplus.com")
         self.assertEqual(result["current"]["title"], "Amazon Prime Video")
         self.assertEqual(result["recommendation"]["title"], "Disney+")
+
+    def test_saved_anime_domain_is_not_reclassified_as_shows(self):
+        result = mongodb.get_domain_recommendations_for_site(
+            "https://primevideo.com/watch"
+        )
+
+        self.assertNotIn(
+            "anniewatch.tv",
+            [row["website_name"] for row in result["comparisons"]],
+        )
 
     def test_existing_current_domain_skips_classification(self):
         with patch.object(
@@ -135,6 +158,30 @@ class RecommendationTests(unittest.TestCase):
             "spotify.com",
             [row["website_name"] for row in result["comparisons"]],
         )
+
+    def test_music_peer_with_only_risk_data_is_included(self):
+        listen_free = saved_document(
+            "listen-free",
+            "listenfree.com",
+            44,
+            domain="Music",
+        )
+        listen_free["title"] = "Listen Free - Stream Music"
+        listen_free.pop("website_name")
+        listen_free.pop("overall_summary")
+        listen_free.pop("segmented_clauses")
+        self.documents.append(listen_free)
+
+        result = mongodb.get_domain_recommendations_for_site(
+            "https://spotify.com/terms"
+        )
+
+        recommendation = next(
+            row
+            for row in result["comparisons"]
+            if row["website_name"] == "listenfree.com"
+        )
+        self.assertEqual(recommendation["title"], "Listen Free")
 
     def test_missing_current_domain_uses_classifier(self):
         prime = self.documents[0]
@@ -172,39 +219,44 @@ class RecommendationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mongodb.get_domain_recommendations_for_site("file:///terms")
 
-    def test_save_uses_url_name_instead_of_pasted_page_title(self):
-        mongodb.save_analysis_document(
-            source_document={
-                "document_id": "new-netflix",
-                "title": "Netflix Terms of Use (pasted Terms)",
-                "source_url": "https://www.netflix.com/legal/termsofuse",
-            },
-            summary_data={
-                "overall_summary": "Summary",
-                "clauses": [{
+    def test_save_uses_url_derived_name_instead_of_pasted_page_title(self):
+        with patch.object(
+            mongodb,
+            "_classify_domain",
+            side_effect=AssertionError("The saved domain should be reused."),
+        ):
+            mongodb.save_analysis_document(
+                source_document={
+                    "document_id": "new-netflix",
+                    "title": "Netflix Terms of Use (pasted Terms)",
+                    "source_url": "https://www.netflix.com/legal/termsofuse",
+                },
+                summary_data={
+                    "overall_summary": "Summary",
+                    "clauses": [{
+                        "id": "C1",
+                        "section": "Terms",
+                        "original_text": "Original clause",
+                        "summary": "Clause summary",
+                    }],
+                },
+                risk_data={
+                    "document_risk": {"score": 20, "level": "Low Risk"},
+                    "clauses": [{
+                        "clause_id": "C1",
+                        "risk_score": 20,
+                        "risk_level": "Low Risk",
+                    }],
+                },
+                classification_data=[{
                     "id": "C1",
-                    "section": "Terms",
-                    "original_text": "Original clause",
-                    "summary": "Clause summary",
+                    "category": "Terms",
+                    "reason": "Specific reason",
+                    "confidence": 0.9,
                 }],
-            },
-            risk_data={
-                "document_risk": {"score": 20, "level": "Low Risk"},
-                "clauses": [{
-                    "clause_id": "C1",
-                    "risk_score": 20,
-                    "risk_level": "Low Risk",
-                }],
-            },
-            classification_data=[{
-                "id": "C1",
-                "category": "Terms",
-                "reason": "Specific reason",
-                "confidence": 0.9,
-            }],
-        )
+            )
 
-        self.assertEqual(self.documents[-1]["title"], "Netflix Terms of Use")
+        self.assertEqual(self.documents[-1]["title"], "Netflix")
         self.assertNotIn("(pasted", self.documents[-1]["title"])
         self.assertEqual(self.documents[-1]["domain"], "shows")
 

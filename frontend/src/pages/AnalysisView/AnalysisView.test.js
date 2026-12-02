@@ -26,7 +26,8 @@ jest.mock("../../components/analysis/AIRiskPanel", () => ({
   __esModule: true,
   default: ({ overallSummary, selectedClauseSummary }) => (
     <div data-testid="saved-analysis">
-      {overallSummary}|{selectedClauseSummary?.summary}
+      {overallSummary && <p>{overallSummary}</p>}
+      <p>{selectedClauseSummary?.summary}</p>
     </div>
   ),
 }));
@@ -91,8 +92,9 @@ test("loads and displays the saved website analysis from the site URL", async ()
   await waitFor(() => {
     expect(
       screen.getByTestId("saved-analysis").textContent
-    ).toContain("Saved overall summary.|Saved clause summary.");
+    ).toContain("Saved clause summary.");
   });
+  expect(screen.queryByText("Saved overall summary.")).toBeNull();
 
   const requestedUrl = new URL(global.fetch.mock.calls[0][0]);
   expect(requestedUrl.pathname).toBe("/api/analysis/site");

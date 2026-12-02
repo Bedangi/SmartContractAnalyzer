@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import ExpandableText from "../common/ExpandableText";
 
 function LegalDocument({
   title = "Legal Document",
@@ -154,9 +155,8 @@ function LegalDocument({
             const riskClasses = getRiskClasses(riskLevel);
 
             return (
-              <button
+              <article
                 key={clause.id}
-                type="button"
                 onClick={() => onClauseSelect(clause.id)}
                 className={`
                   w-full
@@ -174,7 +174,14 @@ function LegalDocument({
                 `}
               >
                 {/* Clause header */}
-                <div className="flex items-center justify-between gap-4 mb-3">
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onClauseSelect(clause.id);
+                  }}
+                  className="flex w-full items-center justify-between gap-4 text-left"
+                >
                   <span
                     className={`
                       text-sm
@@ -211,13 +218,14 @@ function LegalDocument({
                       </span>
                     )}
                   </div>
-                </div>
+                </button>
 
                 {/* Original clause text */}
-                <p className="text-sm leading-relaxed text-on-surface-variant">
-                  {clause.text}
-                </p>
-              </button>
+                <ExpandableText
+                  text={clause.text || ""}
+                  className="mt-3 text-sm leading-relaxed text-on-surface-variant"
+                />
+              </article>
             );
           })
         ) : (

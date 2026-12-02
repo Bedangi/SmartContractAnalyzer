@@ -366,14 +366,12 @@ main {
 
 .recommendation-row.current {
   margin-bottom: 2px;
-  border: 1px solid #93d8bf;
+  /* border: 1px solid #93d8bf;
   border-radius: 9px;
-  background: #edf9f4;
+  background: #edf9f4; */
 }
 
-.recommendation-row.recommended {
-  background-color: #f0fbf4;
-}
+
 
 .recommendation-identity {
   display: flex;
@@ -844,9 +842,7 @@ footer {
   text-decoration: underline;
 }
 
-.read-more-button[hidden] {
-  display: none;
-}
+
 
 /* -----------------------------------------
    Risk-colored details panels
@@ -1206,4 +1202,6 @@ footer {
   color: var(--muted);
   text-align: center;
 }
-
+.read-more-button[hidden], #classification-content .read-more-button[hidden] {
+  display: none;
+}

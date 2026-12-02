@@ -1,31 +1,29 @@
 function ComparisonCard({
   name,
-  category,
   score,
-  rating,
-  icon,
+  level,
 }) {
   return (
-    <div className="flex items-center gap-4 bg-white p-4 rounded-xl border border-outline-variant hover:shadow-sm transition-shadow">
+    <div className="flex items-center gap-4 p-4 transition-shadow border rounded-xl border-outline-variant bg-surface-container-low hover:shadow-sm">
 
       {/* Icon */}
-      <div className="w-12 h-12 bg-surface-container-low rounded flex items-center justify-center shrink-0">
+      {/* <div className="flex items-center justify-center w-12 h-12 rounded-lg shrink-0 bg-primary-container text-on-primary-container">
 
-        <span className="material-symbols-outlined text-primary text-[24px]">
-          {icon}
+        <span className="material-symbols-outlined text-primary text-[24px]" aria-hidden="true">
+          language
         </span>
 
-      </div>
+      </div> */}
 
       {/* Information */}
       <div className="flex-1">
 
-        <h6 className="font-label-md font-bold text-primary">
+        <h6 className="font-bold font-label-md text-primary">
           {name}
         </h6>
 
         <p className="text-label-sm text-on-surface-variant">
-          {category}
+          {level || "Risk level unavailable"}
         </p>
 
       </div>
@@ -38,7 +36,7 @@ function ComparisonCard({
         </span>
 
         <p className="text-[10px] text-secondary font-bold uppercase">
-          {rating}
+          Risk score
         </p>
 
       </div>

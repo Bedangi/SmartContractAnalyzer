@@ -1,79 +1,52 @@
-function ComparisonCell({ value,selected }) {
-  const getStyles = () => {
-    switch (value.type) {
-      case "danger":
-        return {
-          badge:
-            "bg-error-container text-on-error-container",
-          icon: "text-error",
-        };
-
-      case "safe":
-        return {
-          badge:
-            "bg-secondary-container text-on-secondary-container",
-          icon: "text-secondary",
-        };
-
-      default:
-        return {
-          badge:
-            "bg-surface-container-highest text-on-surface-variant",
-          icon: "text-on-surface-variant",
-        };
-    }
+function ComparisonCell({ feature, value }) {
+  const styles = {
+    danger: {
+      frame: "border-error/25 bg-error-container/20",
+      badge: "bg-error-container text-on-error-container",
+      score: "text-error",
+    },
+    warning: {
+      frame: "border-amber-300 bg-amber-50",
+      badge: "bg-amber-100 text-amber-900",
+      score: "text-amber-700",
+    },
+    safe: {
+      frame: "border-secondary/20 bg-secondary-container/15",
+      badge: "bg-secondary-container text-on-secondary-container",
+      score: "text-secondary",
+    },
+    neutral: {
+      frame: "border-outline-variant bg-white",
+      badge: "bg-surface-container-highest text-on-surface-variant",
+      score: "text-on-surface-variant",
+    },
   };
-
-  const styles = getStyles();
+  const style = styles[value.type] || styles.neutral;
+  const isScore = feature === "Overall risk score";
+  const frameStyle = isScore
+    ? "border-outline-variant bg-white"
+    : style.frame;
 
   return (
-    <td className={`
-    p-6
-    align-top
-    transition-colors
-    ${
-      selected
-        ? "bg-primary/5"
-        : ""
-    }
-  `}>
-
-      {value.icon && (
-        <div
-          className={`flex items-center gap-2 mb-1 ${styles.icon}`}
-        >
-          <span className="text-sm material-symbols-outlined">
-            {value.icon}
-          </span>
-
-          <span className="font-bold">
-            {value.title}
-          </span>
+    <div className={`rounded-xl border p-4 ${frameStyle}`}>
+      <h4 className="text-xs font-bold tracking-wide uppercase text-on-surface-variant">
+        {feature}
+      </h4>
+      {isScore ? (
+        <p className={`mt-2 text-2xl font-extrabold ${style.score}`}>
+          {value.title}
+        </p>
+      ) : (
+        <div className={`mt-3 inline-flex rounded-lg px-3 py-2 font-bold ${style.badge}`}>
+          {value.title}
         </div>
       )}
-
-      {!value.icon && (
-        <span
-          className={`
-            inline-block
-            px-2
-            py-0.5
-            ${styles.badge}
-            text-[10px]
-            font-extrabold
-            rounded
-            uppercase
-          `}
-        >
-          {value.title}
-        </span>
-      )}
-
-      <p className="mt-2 text-xs text-on-surface-variant">
-        {value.description}
-      </p>
-
-    </td>
+      {/* {value.description && (
+        <p className="mt-2 text-sm text-on-surface-variant">
+          {value.description}
+        </p>
+      )} */}
+    </div>
   );
 }
 
